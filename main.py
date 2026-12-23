@@ -1,5 +1,5 @@
+import ast
 import sys
-import os
 import cv2
 import numpy as np
 import pandas as pd
@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage, QMouseEvent, QColor
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QLabel, QTableWidget, QTableWidgetItem
 
 class ColorDatabase:
-    def _init_(self, filename="colors.csv"):
+    def __init__(self, filename="colors.csv"):
         self.filename = filename
         self.model = None
         try:
@@ -22,16 +22,16 @@ class ColorDatabase:
         self.df.to_csv(self.filename, index=False)
 
     def add_color(self, rgb, number):
-        self.df = pd.concat([self.df, pd.DataFrame([{"rgb": str(rgb), "number": number}])], ignore_index=True)
+        self.df = pd.concat([self.df, pd.DataFrame([{"rgb": str(tuple(int(c) for c in rgb)), "number": number}])], ignore_index=True)
         self.save()
         self.train_model()
 
     def train_model(self):
         if len(self.df) > 1:
             try:
-                X = [eval(row["rgb"]) for _, row in self.df.iterrows() if pd.notnull(row["rgb"])]
+                X = [ast.literal_eval(row["rgb"]) for _, row in self.df.iterrows() if pd.notnull(row["rgb"])]
                 y = [row["number"] for _, row in self.df.iterrows() if pd.notnull(row["number"])]
-                self.model = KNeighborsClassifier(n_neighbors=5)
+                self.model = KNeighborsClassifier(n_neighbors=min(5, len(X)))
                 self.model.fit(X, y)
             except:
                 self.model = None
@@ -39,10 +39,10 @@ class ColorDatabase:
     def match_color(self, rgb):
         if self.model is not None:
             try:
-                distances, indices = self.model.kneighbors([rgb], n_neighbors=5)
+                distances, indices = self.model.kneighbors([rgb])
                 results = []
                 for i, dist in zip(indices[0], distances[0]):
-                    pred_rgb = eval(self.df.iloc[i]["rgb"])
+                    pred_rgb = ast.literal_eval(self.df.iloc[i]["rgb"])
                     pred_number = self.df.iloc[i]["number"]
                     confidence = max(0, int(100 - dist))
                     results.append((pred_number, pred_rgb, confidence))
@@ -54,8 +54,8 @@ class ColorDatabase:
 class RecordVideo(QtCore.QObject):
     image_data = QtCore.Signal(np.ndarray)
 
-    def _init_(self, camera_port=0, parent=None):
-        super()._init_(parent)
+    def __init__(self, camera_port=0, parent=None):
+        super().__init__(parent)
         self.camera = cv2.VideoCapture(camera_port)
         self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.timerEvent)
@@ -71,8 +71,8 @@ class RecordVideo(QtCore.QObject):
         self.camera.release()
 
 class ColorPickerWidget(QtWidgets.QWidget):
-    def _init_(self, mode="add", db=None):
-        super()._init_()
+    def __init__(self, mode="add", db=None):
+        super().__init__()
         self.image = QImage()
         self.current_frame = None
         self.last_clicked_color = None
@@ -169,12 +169,14 @@ class ColorPickerWidget(QtWidgets.QWidget):
                 self.db.add_color(self.last_rgb_used, confirm)
 
     def show_main_menu(self):
+        window = self.window()
         self.parent().close()
         choose_mode()
+        window.close()
 
 class DatabaseViewer(QtWidgets.QWidget):
-    def _init_(self, db):
-        super()._init_()
+    def __init__(self, db):
+        super().__init__()
         self.db = db
         layout = QVBoxLayout(self)
         self.table = QTableWidget()
@@ -184,7 +186,7 @@ class DatabaseViewer(QtWidgets.QWidget):
         for i, row in self.db.df.iterrows():
             self.table.insertRow(i)
             self.table.setItem(i, 0, QTableWidgetItem(str(row["number"])))
-            color = QColor(*eval(row["rgb"]))
+            color = QColor(*ast.literal_eval(row["rgb"]))
             color_label = QLabel()
             color_label.setStyleSheet(f"background-color: {color.name()}; border: 1px solid black;")
             color_label.setFixedSize(40, 20)
@@ -197,8 +199,8 @@ class DatabaseViewer(QtWidgets.QWidget):
         layout.addWidget(close_btn)
 
 class MainWidget(QtWidgets.QWidget):
-    def _init_(self, mode):
-        super()._init_()
+    def __init__(self, mode):
+        super().__init__()
         self.db = ColorDatabase()
         self.color_picker = ColorPickerWidget(mode=mode, db=self.db)
         self.record_video = RecordVideo(0)
@@ -222,7 +224,7 @@ class MainWidget(QtWidgets.QWidget):
         event.accept()
 
 def choose_mode():
-    app = QtWidgets.QApplication(sys.argv)
+    global main_window
     msg_box = QMessageBox()
     msg_box.setWindowTitle("Choose Mode")
     msg_box.setText("Which mode do you want to run?")
@@ -235,8 +237,13 @@ def choose_mode():
     main_window.setCentralWidget(main_widget)
     main_window.setWindowTitle("Color Tool")
     main_window.resize(640, 480)
+    QtWidgets.QApplication.instance().aboutToQuit.connect(main_widget.record_video.release_camera)
     main_window.show()
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    choose_mode()
     sys.exit(app.exec())
 
-if _name_ == "_main_":
-    choose_mode()
+if __name__ == "__main__":
+    main()
